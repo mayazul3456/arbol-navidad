@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feliz Navidad</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 60%, #0f1a3d 0%, #070b1c 55%, #03040b 100%);
+  }
+
+  canvas {
+    display: block;
+    margin: 0 auto;
+  }
+
+  .mensaje-inicial {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #dce6ff;
+    font: 13px "Consolas", "Menlo", "Courier New", monospace;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: desaparecer 3s forwards;
+  }
+
+  @keyframes desaparecer {
+    0%, 70% { opacity: 1; }
+    100% { opacity: 0; visibility: hidden; }
+  }
+
+  .boton-reiniciar {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    border: 1px solid rgba(255, 220, 130, 0.65);
+    border-radius: 15px;
+    background: rgba(12, 20, 45, 0.8);
+    color: #ffe5a0;
+    font: 11px "Consolas", "Menlo", "Courier New", monospace;
+    cursor: pointer;
+  }
+
+  .boton-reiniciar:hover {
+    background: rgba(45, 57, 90, 0.95);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="lienzo"></canvas>
+
+<!-- MUSICA DE FONDO -->
+<audio id="musica" preload="auto" playsinline>
+  <source src="Musica1.mp4" type="audio/mp4">
+  Tu navegador no puede reproducir este archivo de audio.
+</audio>
+
+<div class="mensaje-inicial">Da un clic en la pantalla ✨</div>
+<button class="boton-reiniciar" id="botonReiniciar" type="button">Reiniciar</button>
+
+<script>
+
+/* ===================== MUSICA ===================== */
+const AUDIO_PARTE  = 0.6;   // que parte de la cancion suena: 0.5 = la mitad (0.25 = un cuarto, 1 = completa)
+const AUDIO_VOLUMEN = 0.7;  // volumen normal
+const AUDIO_FADE   = 3;     // segundos de desvanecimiento antes de cortarse
+
+const musica = document.getElementById("musica");
+musica.volume = AUDIO_VOLUMEN;
+
+function iniciarMusica() {
+  musica.play().catch(() => {
+    console.log("Haz clic en la página para iniciar la música.");
+  });
+}
+
+// Empieza la cancion desde el principio (se usa con el boton Reiniciar)
+function reiniciarMusica() {
+  musica.currentTime = 0;
+  musica.volume = AUDIO_VOLUMEN;
+  iniciarMusica();
+}
+
+// Corta la musica sola cuando llega a la parte que elegiste (con fade al final)
+function controlarMusica() {
+  if (musica.paused || !isFinite(musica.duration)) return;
+
+  const fin = musica.duration * AUDIO_PARTE;
+  const resta = fin - musica.currentTime;
+
+  if (resta <= 0) {
+    musica.pause();
+    return;
+  }
+
+  musica.volume = resta < AUDIO_FADE
+    ? AUDIO_VOLUMEN * Math.max(0, resta / AUDIO_FADE)
+    : AUDIO_VOLUMEN;
+}
+
+window.addEventListener("load", iniciarMusica);
+
+document.addEventListener("pointerdown", iniciarMusica, {
+  once: true,
+  capture: true
+});
+
+/* ===================== CONFIGURACION ===================== */
+const MENSAJE = "M E R R Y   C H R I S T M A S ";
+const BUILD = 9;
+const TURNS = 5;
+const ROT_SPEED = 0.35;
+
+/* ================================== GEOMETRIA =================================== */
+const COLS = 84, ROWS = 58;
+const CX = COLS >> 1;
+const TOP = 10, BOTTOM = 46;
+const TRUNK_TOP = 47, TRUNK_BOTTOM = 50;
+const TEXT_ROW = 53;
+const MAXHALF = 26, TIERS = 4;
+const NB = 96, NB2 = 192;
+
+const GOLD = [255, 205, 80];
+
+const ORNAMENTS = [
+  [235,50,50],
+  [255,200,60],
+  [70,130,255],
+  [255,90,200],
+  [255,140,40],
+  [120,230,255]
+];
+
+const STAR = [
+  "    *    ",
+  "   ***   ",
+  "*********",
+  " ******* ",
+  "  ** **  "
+];
+
+const GIFTS = [
+  [-31, 47, 8, 5, [200, 40, 40], [255, 210, 80]],
+  [-23, 48, 7, 4, [50, 90, 220], [255, 255, 255]],
+  [16, 48, 7, 4, [235, 170, 40], [220, 40, 40]],
+  [23, 47, 8, 5, [200, 40, 40], [255, 235, 150]],
+];
+
+/* ================================== UTILIDADES ================================== */
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const ease = x => {
+  x = Math.min(1, Math.max(0, x));
+  return x * x * (3 - 2 * x);
+};
+
+const scale = (c, k) => [
+  c[0] * k,
+  c[1] * k,
+  c[2] * k
+];
+
+function halfWidth(r) {
+  const tt = ((r - TOP) / (BOTTOM - TOP + 1)) * TIERS;
+  const k = Math.floor(tt), f = tt - k;
+  return MAXHALF * ((k + 0.35 + 0.65 * f) / TIERS);
+}
+
+/* ================================== ESTADO ====================================== */
+let rnd, stars, snow, orn, chars, garland;
+let t = 0;
+
+function reiniciar() {
+  rnd = mulberry32();
+
+  const R = (a, b) => a + rnd() * (b - a);
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+
+  t = 0;
+
+  stars = Array.from(
+    { length: 95 },
+    () => [
+      Math.floor(rnd() * COLS),
+      Math.floor(rnd() * (ROWS - 4)),
+      R(0, 6.28)
+    ]
+  );
+
+  snow = Array.from(
+    { length: 130 },
+    () => ({
+      x: R(0, COLS),
+      y: R(0, ROWS),
+      v: R(2.5, 7),
+      ph: R(0, 6.28),
+      ch: pick([".", "*", "+", "."])
+    })
+  );
+
+  orn = new Map();
+  chars = new Map();
+
+  for (let r = TOP; r <= BOTTOM; r++) {
+    for (let b = 0; b < NB; b++) {
+      if (rnd() < 0.07) {
+        orn.set(r * 1000 + b, {
+          col: pick(ORNAMENTS),
+          sp: R(1.5, 4),
+          ph: R(0, 6.28)
+        });
+      }
+    }
+
+    for (let b = 0; b < NB2; b++) {
+      chars.set(r * 1000 + b, {
+        ch: pick("xX%&#*+".split("")),
+        g: Math.floor(R(150, 225)),
+        ph: R(0, 6.28)
+      });
+    }
+  }
+
+  garland = [];
+  const n = 560;
+
+  for (let k = 0; k < n; k++) {
+    const q = k / n;
+
+    garland.push({
+      q,
+      r: Math.round(BOTTOM - q * (BOTTOM - TOP)),
+      ang: q * 2 * Math.PI * TURNS
+    });
+  }
+}
+
+const sway = () => 0;
+
+/* ================================== ESCENA ====================================== */
+let grid = new Array(COLS * ROWS);
+
+function put(x, y, ch, col) {
+  if (x >= 0 && x < COLS && y >= 0 && y < ROWS) {
+    grid[y * COLS + x] = [ch, col];
+  }
+}
+
+function construir() {
+  grid.fill(null);
+
+  const p = ease(t / BUILD);
+  const theta = t * ROT_SPEED;
+
+  // Estrellas de fondo
+  for (const [x, y, ph] of stars) {
+    const b = 0.35 + 0.65 * (
+      0.5 + 0.5 * Math.sin(t * 1.3 + ph)
+    );
+
+    put(x, y, ".", scale([190, 200, 255], b));
+  }
+
+  // Nieve
+  for (const f of snow) {
+    const x = Math.floor(
+      f.x + Math.sin(t * 0.8 + f.ph) * 1.5
+    );
+
+    const c = 190 + Math.floor(65 * (f.v / 7));
+
+    put(
+      ((x % COLS) + COLS) % COLS,
+      Math.floor(f.y) % ROWS,
+      f.ch,
+      [c, c, 255]
+    );
+  }
+
+  // Tronco
+  if (p >= 0.04) {
+    for (let y = TRUNK_TOP; y <= TRUNK_BOTTOM; y++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        put(
+          CX + dx,
+          y,
+          (dx + y) & 1 ? "#" : "H",
+          [110 - 8 * Math.abs(dx), 70, 35]
+        );
+      }
+    }
+  }
+
+  // Follaje
+  for (let r = TOP; r <= BOTTOM; r++) {
+    const h = halfWidth(r);
+    const ih = Math.floor(h);
+    const hn = (BOTTOM - r) / (BOTTOM - TOP);
+
+    const tt = ((r - TOP) / (BOTTOM - TOP + 1)) * TIERS;
+    const hem = (tt - Math.floor(tt)) > 0.86;
+    const off = Math.round(sway(r));
+
+    for (let dx = -ih; dx <= ih; dx++) {
+      const phi = Math.asin(
+        Math.max(-1, Math.min(1, dx / h))
+      );
+
+      const src = phi;
+
+      const wave = 0.5 + 0.5 * Math.sin(
+        hn * 2 * Math.PI * TURNS + src
+      );
+
+      const thr = hn * 0.8 + 0.2 * wave;
+
+      if (p < thr) continue;
+
+      const x = CX + dx + off;
+
+      if (p < 1 && p - thr < 0.035) {
+        put(x, r, "*", [255, 245, 180]);
+        continue;
+      }
+
+      if (Math.abs(dx) >= ih) {
+        put(x, r, dx < 0 ? "/" : "\\", [150, 255, 170]);
+        continue;
+      }
+
+      const u = (((src / (2 * Math.PI)) % 1) + 1) % 1;
+
+      const o = orn.get(
+        r * 1000 + (Math.floor(u * NB) % NB)
+      );
+
+      if (o) {
+        const b = 0.5 + 0.5 * Math.sin(t * o.sp + o.ph);
+
+        put(
+          x,
+          r,
+          b > 0.55 ? "@" : "O",
+          scale(o.col, 0.5 + 0.5 * b)
+        );
+
+        continue;
+      }
+
+      const c = chars.get(
+        r * 1000 + (Math.floor(u * NB2) % NB2)
+      );
+
+      const luz = 0.4 + 0.6 * (
+        0.5 + 0.5 * Math.cos(phi + 0.5)
+      );
+
+      const k = luz * (
+        0.88 + 0.12 * Math.sin(t * 2 + c.ph)
+      );
+
+      if (hem) {
+        put(x, r, "=", [200, 255, 210]);
+      } else {
+        put(x, r, c.ch, scale([30, c.g, 55], k));
+      }
+    }
+  }
+
+  // Guirnalda dorada
+  for (const g of garland) {
+    if (g.q > p) continue;
+
+    const phi = g.ang + theta;
+
+    if (Math.cos(phi) <= 0) continue;
+
+    const x = CX + Math.round(
+      (halfWidth(g.r) - 0.5) * Math.sin(phi)
+    ) + Math.round(sway(g.r));
+
+    const b = 0.8 + 0.2 * Math.sin(t * 4 + g.q * 40);
+
+    put(x, g.r, "@", scale(GOLD, b));
+    put(x + 1, g.r, "*", scale(GOLD, b * 0.85));
+  }
+
+  // Cometa que sube en espiral
+  if (p < 1) {
+    for (let i = 0; i < 28; i++) {
+      const qq = p - i * 0.0055;
+
+      if (qq < 0) break;
+
+      const r = Math.round(
+        BOTTOM - qq * (BOTTOM - TOP)
+      );
+
+      const ang = qq * 2 * Math.PI * TURNS;
+
+      const dx = (halfWidth(r) + 1.5) * Math.sin(ang + theta);
+      const x = CX + Math.round(dx) + Math.round(sway(r));
+
+      put(
+        x,
+        r,
+        i === 0 ? "@" : "*",
+        i === 0 ? [255, 255, 255] : scale(GOLD, 1 - i / 30)
+      );
+    }
+  }
+
+  // Regalos
+  if (p >= 0.12) {
+    for (const [gx, gy, w, h, body, rib] of GIFTS) {
+      for (let yy = 0; yy < h; yy++) {
+        for (let xx = 0; xx < w; xx++) {
+          const onRib = xx === (w >> 1) || yy === (h >> 1);
+
+          put(
+            CX + gx + xx,
+            gy + yy,
+            onRib ? "+" : "X",
+            onRib ? rib : scale(body, 0.7 + 0.3 * (xx % 2))
+          );
+        }
+      }
+    }
+  }
+
+  // Estrella de la punta
+  if (p >= 0.97) {
+    const off = 0;
+    const pulse = 0.75 + 0.25 * Math.sin(t * 3);
+
+    STAR.forEach((line, j) => {
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] !== "*") continue;
+
+        const centro = j === 2 && i === 4;
+
+        put(
+          CX - 4 + i + off,
+          4 + j,
+          centro ? "@" : "*",
+          centro
+            ? [255, 255, 230]
+            : scale([255, 235, 120], pulse)
+        );
+      }
+    });
+  }
+
+  // Mensaje
+  if (p >= 1) {
+    const k = Math.min(1, (t - BUILD) / 2);
+
+    const colores = [
+      [255, 90, 90],
+      [90, 230, 120],
+      GOLD
+    ];
+
+    const start = CX - (MENSAJE.length >> 1);
+
+    for (let i = 0; i < MENSAJE.length; i++) {
+      if (MENSAJE[i] !== " ") {
+        put(
+          start + i,
+          TEXT_ROW,
+          MENSAJE[i],
+          scale(colores[(i >> 1) % 3], k)
+        );
+      }
+    }
+  }
+}
+
+function actualizar(dt) {
+  t += dt;
+
+  for (const f of snow) {
+    f.y += f.v * dt;
+
+    if (f.y >= ROWS) {
+      f.y -= ROWS;
+      f.x = Math.random() * COLS;
+    }
+  }
+}
+
+/* ================================== DIBUJO ====================================== */
+const canvas = document.getElementById("lienzo");
+const ctx = canvas.getContext("2d");
+
+let cw = 8, chh = 14, fontPx = 14;
+
+const FUENTE =
+  '"Consolas", "Menlo", "DejaVu Sans Mono", "Courier New", monospace';
+
+const colorCache = new Map();
+
+const css = c => {
+  const r = Math.min(255, Math.max(0, c[0] | 0)) & 0xF8;
+  const g = Math.min(255, Math.max(0, c[1] | 0)) & 0xF8;
+  const b = Math.min(255, Math.max(0, c[2] | 0)) & 0xF8;
+
+  const key = (r << 16) | (g << 8) | b;
+
+  let s = colorCache.get(key);
+
+  if (!s) {
+    s = `rgb(${r},${g},${b})`;
+    colorCache.set(key, s);
+  }
+
+  return s;
+};
+
+function ajustar() {
+  const dpr = window.devicePixelRatio || 1;
+
+  fontPx = Math.max(
+    6,
+    Math.floor(
+      Math.min(
+        innerWidth / (COLS * 0.62),
+        innerHeight / (ROWS * 1.08)
+      )
+    )
+  );
+
+  ctx.font = `${fontPx}px ${FUENTE}`;
+
+  cw = ctx.measureText("M").width;
+  chh = Math.round(fontPx * 1.08);
+
+  const w = Math.ceil(COLS * cw);
+  const h = ROWS * chh;
+
+  canvas.style.width = w + "px";
+  canvas.style.height = h + "px";
+
+  canvas.width = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `${fontPx}px ${FUENTE}`;
+  ctx.textBaseline = "top";
+}
+
+function dibujar() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  construir();
+
+  let last = "";
+
+  for (let i = 0; i < grid.length; i++) {
+    const c = grid[i];
+
+    if (!c) continue;
+
+    const s = css(c[1]);
+
+    if (s !== last) {
+      ctx.fillStyle = s;
+      last = s;
+    }
+
+    ctx.fillText(
+      c[0],
+      (i % COLS) * cw,
+      Math.floor(i / COLS) * chh
+    );
+  }
+}
+
+/* ================================== ANIMACION ====================================== */
+let ultimo = performance.now();
+
+function bucle(ahora) {
+  const dt = Math.min(0.05, (ahora - ultimo) / 1000);
+
+  ultimo = ahora;
+
+  actualizar(dt);
+  dibujar();
+  controlarMusica();
+
+  requestAnimationFrame(bucle);
+}
+
+/* ================================== CONTROLES ====================================== */
+
+// Únicamente queda el botón para reiniciar.
+// Ya no hay ninguna función de pausa al hacer clic en el pino.
+document.getElementById("botonReiniciar").addEventListener("click", () => {
+  reiniciar();
+  reiniciarMusica();
+});
+
+addEventListener("resize", ajustar);
+
+reiniciar();
+ajustar();
+requestAnimationFrame(bucle);
+
+</script>
+</body>
+</html>
